@@ -1,0 +1,509 @@
+## Antes de começar
+
+Você baixa um programa e, do lado dele, tem um arquivo terminado em `.asc` ou `.sig`. A página diz "verifique a assinatura GPG" e mostra 40 caracteres hexadecimais. A maioria das pessoas ignora. Este artigo explica o que é aquilo, como conferir, e como criar a sua própria chave para assinar e criptografar arquivos.
+
+Os outputs foram capturados com o GnuPG 2.4.8 no Ubuntu 26.04, num laboratório: chaves geradas só para este artigo, em chaveiros temporários. As personagens são a `alice` e o `bob`, os de sempre dos exemplos de criptografia, e os caminhos foram trocados pelos usuais, em `~/.gnupg`. A exceção é a verificação do Node.js, feita com os arquivos e a chave de verdade: ali só omiti o e-mail de quem assinou.
+
+Se o seu sistema está em português, as mensagens do `gpg` também aparecem em português. Para ver em inglês, como aqui, coloque `LC_ALL=C` antes do comando.
+
+## O que é o GPG
+
+**PGP** (_Pretty Good Privacy_) é um programa que Phil Zimmermann publicou em 1991. **OpenPGP** é o padrão aberto que nasceu dele e define o formato de chaves, assinaturas e mensagens. **GPG**, ou GnuPG (_GNU Privacy Guard_), é a implementação livre mais usada desse padrão. O comando é `gpg`, e ele já vem instalado em boa parte das distribuições Linux.
+
+Ele faz duas coisas principais, que são independentes:
+
+| Operação         | Pergunta que responde                     | Quem faz usa                    | Quem recebe usa          |
+| ---------------- | ----------------------------------------- | ------------------------------- | ------------------------ |
+| **Assinar**      | Quem fez este arquivo? Alguém mexeu nele? | A própria chave privada         | A chave pública do autor |
+| **Criptografar** | Quem consegue ler este arquivo?           | A chave pública de quem vai ler | A própria chave privada  |
+
+Assinar não esconde nada: o arquivo continua legível. Criptografar não diz quem mandou: qualquer um com a sua chave pública pode criptografar para você. Quando você quer as duas garantias, faz as duas operações juntas.
+
+No dia a dia, você encontra o GPG em:
+
+- downloads de programas, com arquivos `.asc` ou `.sig`;
+- gerenciadores de pacotes: o APT, por exemplo, confere assinaturas OpenPGP dos repositórios;
+- commits e tags do Git, com o selo "Verified" do GitHub;
+- e-mails criptografados, em clientes como o Thunderbird;
+- arquivos e senhas, em ferramentas como o [pass](https://www.passwordstore.org/).
+
+## Conferindo um download
+
+É o uso mais comum, e você não precisa ter uma chave. O exemplo é o Node.js 26.15.1. Em vez de assinar cada arquivo, o projeto publica uma lista com o hash de todos eles (`SHASUMS256.txt`) e assina a lista (`SHASUMS256.txt.sig`). Baixe os três:
+
+```bash
+curl -fLO https://nodejs.org/dist/v26.15.1/node-v26.15.1-linux-x64.tar.xz
+curl -fLO https://nodejs.org/dist/v26.15.1/SHASUMS256.txt
+curl -fLO https://nodejs.org/dist/v26.15.1/SHASUMS256.txt.sig
+```
+
+### Primeiro, o hash
+
+```bash
+sha256sum -c --ignore-missing SHASUMS256.txt
+```
+
+```
+node-v26.15.1-linux-x64.tar.xz: OK
+```
+
+O `sha256sum` calcula o hash do arquivo que você baixou e compara com o da lista. O `--ignore-missing` pula os arquivos da lista que você não tem.
+
+`OK` quer dizer que o arquivo chegou inteiro. Mas a lista fica **no mesmo lugar que o download**: quem conseguir trocar o arquivo troca o hash também. Ele prova que o download não corrompeu, não prova quem publicou.
+
+### Depois, a assinatura
+
+A assinatura só pode ser criada por quem tem a chave privada, que não fica no servidor de download. Para conferir, você precisa da chave pública. O Node.js lista as impressões digitais de quem pode publicar versões no [README do projeto](https://github.com/nodejs/node#release-keys), e é com uma delas que você busca a chave:
+
+```bash
+gpg --keyserver hkps://keys.openpgp.org --recv-keys 890C08DB8579162FEE0DF9DB8BEAB4DFCF555EF4
+```
+
+- `--keyserver` diz de qual servidor baixar. O `hkps` é o protocolo de busca de chaves sobre HTTPS.
+- `--recv-keys` baixa a chave com aquela impressão digital e guarda no seu chaveiro. Não instala nada, nem marca a chave como confiável.
+
+Agora confira, passando a assinatura primeiro e o arquivo assinado depois:
+
+```bash
+gpg --verify SHASUMS256.txt.sig SHASUMS256.txt
+```
+
+```
+gpg: Signature made Thu Dec 17 17:10:59 2026 UTC
+gpg:                using RSA key 890C08DB8579162FEE0DF9DB8BEAB4DFCF555EF4
+gpg: Good signature from "RafaelGSS <email>" [unknown]
+gpg: WARNING: This key is not certified with a trusted signature!
+gpg:          There is no indication that the signature belongs to the owner.
+Primary key fingerprint: 890C 08DB 8579 162F EE0D  F9DB 8BEA B4DF CF55 5EF4
+```
+
+Duas linhas importam:
+
+1. **`Good signature`**: a lista é exatamente a que o dono da chave assinou.
+2. **`Primary key fingerprint`**: qual chave foi. Compare com as impressões digitais que o projeto divulga.
+
+As duas verificações se completam: a assinatura garante a lista, e a lista garante o arquivo. Pular uma delas quebra a corrente.
+
+Outros projetos assinam o arquivo direto, e aí um `gpg --verify programa.asc programa` resolve tudo. E há os que não publicam assinatura ao lado do download, como o VS Code, que informa só o hash. No caso dele, quem é assinado é o repositório APT, e o próprio `apt` confere ao instalar.
+
+### O WARNING é normal?
+
+É. O `gpg` está dizendo: "a conta fecha, mas eu não sei se essa chave é mesmo de quem diz ser". O nome e o e-mail de uma chave são texto livre: qualquer um pode criar uma chave chamada `RafaelGSS`. Quem resolve isso é você, comparando a impressão digital com uma fonte confiável, de preferência fora da página do download: o site do projeto, a documentação, o pacote de uma distribuição.
+
+Você faz isso uma vez por chave. Ela fica no chaveiro, e nas próximas versões assinadas por ela basta o `--verify`. No Node.js, cada versão pode ser assinada por uma pessoa diferente da lista.
+
+### Quando dá errado
+
+Troquei uma única letra num arquivo já assinado:
+
+```
+gpg: BAD signature from "Alice <alice@davidcosta.dev>" [full]
+```
+
+`BAD signature` quer dizer que o arquivo não é o que foi assinado. Pode ser um download corrompido ou coisa pior. Não abra: apague e baixe de novo.
+
+Já este aqui não diz nada sobre o arquivo, só que falta a chave pública:
+
+```
+gpg: Can't check signature: No public key
+```
+
+## Criando a sua chave
+
+```bash
+gpg --quick-generate-key "Alice <alice@davidcosta.dev>" default default 2y
+```
+
+O `gpg` pede uma senha, que protege a chave privada no disco. Os dois `default` deixam o algoritmo e o uso por conta dele, e `2y` é a validade: dois anos.
+
+```bash
+gpg --list-secret-keys
+```
+
+```
+/home/alice/.gnupg/pubring.kbx
+------------------------------
+sec   ed25519 2026-12-23 [SC] [expires: 2028-12-22]
+      AB8E1699D5E7E3FCE9CE80178FC1593C6E2C5272
+uid           [ultimate] Alice <alice@davidcosta.dev>
+ssb   cv25519 2026-12-23 [E]
+```
+
+Linha por linha:
+
+- **`sec`** é a chave primária. `ed25519` é o algoritmo, e `[SC]` é o que ela pode fazer: assinar (_sign_) e certificar outras chaves (_certify_).
+- **Os 40 caracteres** são a **impressão digital** (_fingerprint_), um hash da chave pública. É a identidade da chave.
+- **`uid`** é o nome e o e-mail. `[ultimate]` é a confiança máxima, que o `gpg` dá às suas próprias chaves.
+- **`ssb`** é uma subchave, com `[E]` de _encrypt_. Ou seja, o par que você criou são dois: um para assinar, outro para criptografar.
+
+Você também vai ver IDs de 16 caracteres, como `8FC1593C6E2C5272`: são o final da impressão digital. Para conferir uma chave, compare a **impressão digital inteira**. IDs curtos, de 8 caracteres, já foram forjados na prática.
+
+### Mais de uma chave
+
+Pode, e faz sentido para separar pessoal de trabalho. É só rodar o comando de novo com o outro e-mail e escolher na hora de usar:
+
+```bash
+gpg --local-user alice@davidcosta.dev --armor --detach-sign release.txt
+```
+
+Se é a mesma pessoa e você só quer outro e-mail na mesma chave, use `gpg --quick-add-uid`. Mas quem receber a chave vê todos os e-mails dela.
+
+### O que tem em ~/.gnupg
+
+| Caminho              | O que é                                                 | Segredo?                           |
+| -------------------- | ------------------------------------------------------- | ---------------------------------- |
+| `private-keys-v1.d/` | Suas chaves privadas, protegidas pela senha             | **Sim**                            |
+| `openpgp-revocs.d/`  | Certificados de revogação, criados junto com cada chave | **Sim**                            |
+| `pubring.kbx`        | Chaves públicas, a sua e as dos outros                  | Não                                |
+| `trustdb.gpg`        | Em quais chaves você confia                             | Não, mas revela com quem você fala |
+
+O certificado de revogação serve para declarar que a chave não vale mais. Ele não permite ler nem assinar nada, mas quem o tiver pode **invalidar a sua chave**, e isso não tem volta depois de publicado.
+
+## Assinando
+
+```bash
+gpg --armor --detach-sign release.txt
+```
+
+Isso cria o `release.txt.asc`, sem mexer no original:
+
+```
+-----BEGIN PGP SIGNATURE-----
+
+iHUEABYKAB0WIQSrjhaZ1efj/OnOgBePwVk8bixScgUCaywlLAAKCRCPwVk8bixS
+cnXDAP9GNss4j5EjQmk8wxY99OjAdZAjg7UZHfA5MJsfU6SLCAEAwiHB1gM9RogJ
+YXbY65MVdeK4ccPKxkSjaqLxD1aCOA8=
+=kTiy
+-----END PGP SIGNATURE-----
+```
+
+- `--detach-sign` deixa a assinatura num arquivo separado.
+- `--armor` gera texto, em vez de binário. É daí que vem o `.asc`, de ASCII. Sem ele, a extensão é `.sig`.
+
+Existe também o `--clearsign`, que põe o texto e a assinatura no mesmo arquivo. Prefira a assinatura separada: no formato junto é mais fácil confundir o que foi assinado com o que está em volta, e já houve falhas nesse ponto, como a [CVE-2025-68972](https://ubuntu.com/security/CVE-2025-68972).
+
+### Distribuindo a chave pública
+
+Para alguém conferir a sua assinatura, precisa da sua chave pública:
+
+```bash
+gpg --armor --export alice@davidcosta.dev > alice.asc
+gpg --fingerprint alice@davidcosta.dev
+```
+
+Publique o arquivo em um lugar e a impressão digital em outro. Se quiser usar um servidor de chaves, o [keys.openpgp.org](https://keys.openpgp.org/about) só mostra o seu e-mail depois que você confirma que ele é seu. Lembre que o nome e o e-mail vão junto com a chave.
+
+## Confiando na chave de alguém
+
+O Bob recebeu o `alice.asc`. Antes de importar, dá para ver o que tem dentro:
+
+```bash
+gpg --show-keys --with-fingerprint alice.asc
+```
+
+```
+pub   ed25519 2026-12-23 [SC] [expires: 2028-12-22]
+      AB8E 1699 D5E7 E3FC E9CE  8017 8FC1 593C 6E2C 5272
+uid                      Alice <alice@davidcosta.dev>
+sub   cv25519 2026-12-23 [E]
+```
+
+Ele liga para a Alice, os dois leem a impressão digital, e ela bate. Agora ele importa a chave e registra que conferiu:
+
+```bash
+gpg --import alice.asc
+gpg --quick-lsign-key AB8E1699D5E7E3FCE9CE80178FC1593C6E2C5272
+```
+
+O `lsign` assina a chave da Alice com a do Bob, de forma **local**: vale só no chaveiro dele e não sai de lá. Por isso ele precisa ter uma chave própria. O aviso some:
+
+```
+gpg: Good signature from "Alice <alice@davidcosta.dev>" [full]
+```
+
+O `[unknown]` virou `[full]`. Só faça isso depois de conferir de verdade. Assinar a chave para se livrar do aviso é jogar fora a única parte que dependia de você.
+
+O PGP nasceu com uma ideia maior, a **rede de confiança** (_web of trust_): as pessoas assinam as chaves umas das outras em público, e você confia em quem seus conhecidos confiam. Na prática, pouca gente usa. Hoje, o comum é conferir a impressão digital direto na fonte.
+
+## Criptografando
+
+### Para outra pessoa
+
+A Alice quer mandar uma nota que só o Bob possa ler, e quer que ele saiba que foi ela:
+
+```bash
+gpg --armor --sign --encrypt --recipient bob@davidcosta.dev note.txt
+```
+
+O resultado é o `note.txt.asc`. O Bob abre:
+
+```bash
+gpg --decrypt note.txt.asc
+```
+
+```
+gpg: encrypted with cv25519 key, ID B33100E1A78814A4, created 2026-12-23
+      "Bob <bob@davidcosta.dev>"
+the deploy window is 22:00
+gpg: Signature made Wed Dec 23 19:46:53 2026 UTC
+gpg:                using EDDSA key AB8E1699D5E7E3FCE9CE80178FC1593C6E2C5272
+gpg: Good signature from "Alice <alice@davidcosta.dev>" [full]
+```
+
+Se a Alice não tivesse conferido a chave do Bob, o `gpg` perguntaria se ela quer usar a chave mesmo assim. Num script, com `--batch`, ele para:
+
+```
+gpg: B33100E1A78814A4: There is no assurance this key belongs to the named user
+gpg: note.txt: encryption failed: Unusable public key
+```
+
+E aqui vem a surpresa. A própria Alice tenta abrir o arquivo que acabou de criar:
+
+```
+gpg: public key decryption failed: No secret key
+gpg: decryption failed: No secret key
+```
+
+Ela criptografou para o Bob, e só para o Bob. Para continuar lendo, inclua-se como destinatária, com mais um `--recipient`.
+
+### Só com uma senha
+
+Sem chave nenhuma, dos dois lados:
+
+```bash
+gpg --symmetric note.txt
+gpg --decrypt note.txt.gpg
+```
+
+Aqui a segurança depende toda da senha. Use uma longa e mande por outro canal.
+
+### O que continua visível
+
+Criptografar esconde o conteúdo, não o resto. Qualquer um que tenha o arquivo consegue ver para qual chave ele foi feito:
+
+```bash
+gpg --list-packets note.txt.asc
+```
+
+```
+:pubkey enc packet: version 3, algo 18, keyid B33100E1A78814A4
+```
+
+Esse `keyid` é a subchave do Bob. O tamanho aproximado e o nome do arquivo no disco também ficam à vista, e o assunto de um e-mail pode ficar, dependendo do programa.
+
+Outro limite: não existe **sigilo futuro** (_forward secrecy_). Se a chave privada do Bob vazar daqui a cinco anos, quem guardou as mensagens antigas consegue abrir todas. Aplicativos como o Signal trocam de chave o tempo todo justamente para evitar isso.
+
+## Assinando commits no Git
+
+O autor de um commit é texto livre: qualquer um pode configurar o seu nome e o seu e-mail no Git. A assinatura prova que o commit veio de quem tem a chave.
+
+```bash
+git config --global user.signingkey AB8E1699D5E7E3FCE9CE80178FC1593C6E2C5272
+git config --global commit.gpgsign true
+```
+
+Para usar uma chave diferente num repositório, rode dentro dele sem o `--global`. Para conferir:
+
+```bash
+git log --show-signature -1
+```
+
+```
+commit 9f5a99372c19572f16e06a3d14dd4f5dceb1d98f
+gpg: Signature made Wed Dec 23 19:47:08 2026 UTC
+gpg:                using EDDSA key 29024097154522FC1101555D8A2ABFD87FFEEAE4
+gpg: Good signature from "Alice <alice@davidcosta.dev>" [ultimate]
+Author: Alice <alice@davidcosta.dev>
+Date:   Wed Dec 23 19:47:08 2026 +0000
+
+    feat: first signed commit
+```
+
+A chave mostrada é outra, `2902...`, porque a essa altura a Alice já tinha criado uma subchave só para assinar, e o `gpg` a usou. Falo delas logo abaixo.
+
+Para o selo "Verified" aparecer no GitHub, cadastre a chave pública em Settings > SSH and GPG keys. O e-mail de quem faz o commit precisa estar na chave **e** ser um e-mail verificado da sua conta.
+
+Se você só quer commits assinados, talvez nem precise do GPG. Desde o Git 2.34, dá para assinar com a [chave SSH](/pt-br/articles/how-ssh-keys-work) que você já tem, e a própria documentação do GitHub diz que é o jeito mais simples:
+
+```bash
+git config --global gpg.format ssh
+git config --global user.signingkey ~/.ssh/id_ed25519.pub
+```
+
+No GitHub, cadastre a chave de novo, agora como _signing key_.
+
+## Cuidando da chave
+
+### Backup
+
+Sem a chave privada, tudo o que foi criptografado para você fica ilegível, para sempre. Faça o backup logo depois de criar:
+
+```bash
+gpg --armor --export-secret-keys alice@davidcosta.dev > alice-private.asc
+```
+
+Guarde esse arquivo e a pasta `~/.gnupg/openpgp-revocs.d` num lugar criptografado e fora desta máquina. Não deixe a cópia solta na pasta de downloads. O arquivo continua protegido pela senha da chave, então a senha também precisa estar guardada.
+
+### Validade
+
+Vencer não destrói nada: você prorroga quando quiser, até depois da data, desde que tenha a chave privada. Uma chave esquecida ou perdida, por outro lado, deixa de valer sozinha.
+
+```bash
+gpg --quick-set-expire AB8E1699D5E7E3FCE9CE80178FC1593C6E2C5272 3y
+gpg --quick-set-expire AB8E1699D5E7E3FCE9CE80178FC1593C6E2C5272 3y '*'
+```
+
+A primeira linha muda a chave primária, e a segunda, as subchaves. Depois, distribua a chave pública de novo: quem tem a cópia antiga ainda vê a data antiga.
+
+### Subchaves
+
+A chave primária é a sua identidade. Para o trabalho diário, dá para usar subchaves e deixar a primária fora do notebook. Criando uma só para assinar, válida por um ano:
+
+```bash
+gpg --quick-add-key AB8E1699D5E7E3FCE9CE80178FC1593C6E2C5272 ed25519 sign 1y
+gpg --armor --export-secret-subkeys alice@davidcosta.dev > subkeys.asc
+```
+
+No notebook, depois de importar o `subkeys.asc`:
+
+```
+sec#  ed25519 2026-12-23 [SC] [expires: 2029-12-22]
+      AB8E1699D5E7E3FCE9CE80178FC1593C6E2C5272
+uid           [ unknown] Alice <alice@davidcosta.dev>
+ssb   cv25519 2026-12-23 [E] [expires: 2029-12-22]
+ssb   ed25519 2026-12-23 [S] [expires: 2027-12-23]
+```
+
+O `#` do `sec#` quer dizer que a chave primária **não está** ali. Se o notebook for roubado, você revoga as subchaves e cria outras, sem perder a identidade. É mais trabalho, e para começar não é necessário.
+
+### Se a chave vazar
+
+Use o certificado de revogação que o `gpg` criou junto com a chave. Ele vem com dois pontos antes da linha `-----BEGIN`, para ninguém importar sem querer. Tire os dois pontos com um editor e importe:
+
+```bash
+gpg --import ~/.gnupg/openpgp-revocs.d/AB8E1699D5E7E3FCE9CE80178FC1593C6E2C5272.rev
+```
+
+```
+pub   ed25519 2026-12-23 [SC] [revoked: 2026-12-23]
+      AB8E1699D5E7E3FCE9CE80178FC1593C6E2C5272
+uid           [ revoked] Alice <alice@davidcosta.dev>
+```
+
+Isso só vale no seu computador até você distribuir a chave pública revogada, pelos mesmos lugares em que distribuiu a original.
+
+### O agente e a janela de senha
+
+Quem guarda a chave destravada é o `gpg-agent`. Por padrão, ele lembra a senha por 10 minutos desde o último uso, e no máximo por 2 horas. Nesse intervalo, qualquer programa rodando com o seu usuário consegue assinar e descriptografar sem perguntar. Para fazer ele esquecer na hora:
+
+```bash
+gpgconf --kill gpg-agent
+```
+
+A janela que pede a senha se chama **pinentry**. Se ela aparecer sem você ter pedido nada, cancele e descubra qual programa chamou o `gpg`: pode ser um commit automático, um script ou um agente de IA trabalhando no seu terminal.
+
+## A armadilha nos scripts
+
+Muita gente escreve um script de instalação assim:
+
+```bash
+gpg --verify release.txt.asc release.txt && ./install.sh
+```
+
+Parece certo, mas testei quatro casos e olhei o código de saída:
+
+| Caso                                               | Mensagem                    | Código de saída |
+| -------------------------------------------------- | --------------------------- | --------------- |
+| Arquivo alterado                                   | `BAD signature`             | 1               |
+| Chave **expirada**                                 | `Good signature`, com aviso | **0**           |
+| Chave **revogada**                                 | `Good signature`, com aviso | **0**           |
+| Assinado por **outra** pessoa que está no chaveiro | `Good signature`            | **0**           |
+
+O `0` quer dizer "a assinatura confere com alguma chave que eu tenho", não "foi assinado por quem você esperava". Num script, use o `gpgv` com um chaveiro que só tem a chave certa:
+
+```bash
+gpg --export AB8E1699D5E7E3FCE9CE80178FC1593C6E2C5272 > alice.gpg
+gpgv --keyring ./alice.gpg release.txt.asc release.txt
+```
+
+Com o chaveiro que só tinha a chave do Bob, a assinatura da Alice foi recusada, com código 2:
+
+```
+gpgv: Can't check signature: No public key
+```
+
+O `gpgv` confia em tudo o que está naquele chaveiro e não confere validade nem revogação. Manter o arquivo atualizado fica por sua conta.
+
+## Quando usar outra coisa
+
+O GPG faz muita coisa, e isso tem um preço: décadas de opções e de compatibilidade. Para algumas tarefas existe ferramenta mais simples:
+
+| Você quer                            | Considere                                              |
+| ------------------------------------ | ------------------------------------------------------ |
+| Criptografar arquivos e backups      | [age](/pt-br/articles/practical-guide-to-age-on-linux) |
+| Assinar commits                      | Chave SSH                                              |
+| Conversar em segredo                 | Signal                                                 |
+| Assinar documento com valor jurídico | Assinatura do gov.br ou certificado ICP-Brasil         |
+| Conferir downloads e pacotes         | GPG, porque é o que os projetos publicam               |
+| E-mail criptografado com OpenPGP     | GPG, ou o suporte embutido do Thunderbird              |
+
+### Versões e o racha no padrão
+
+Vale saber de duas coisas antes de escolher:
+
+- **Versão.** Segundo a [página do projeto](https://gnupg.org/download/index.html), o suporte à série 2.4 terminou em 30 de junho de 2026, e a estável é a 2.5. Distribuições como o Ubuntu continuam com a 2.4 e aplicam as correções de segurança por conta própria. Mantenha o sistema atualizado e não se guie só pelo número da versão.
+- **Padrão.** O OpenPGP se dividiu: a [RFC 9580](https://www.rfc-editor.org/rfc/rfc9580) define um formato novo, e o GnuPG segue outro, o LibrePGP. As chaves novas de um lado não funcionam no outro. As que criei aqui, com as opções padrão do GnuPG 2.4, usam o formato v4, que os dois lados entendem.
+
+## Resumo
+
+- Assinar prova **quem fez** e que ninguém mexeu. Criptografar controla **quem lê**. São coisas separadas.
+- O hash prova que o download chegou inteiro. A assinatura prova quem publicou, se você conferir a impressão digital.
+- `Good signature` com o aviso de chave não certificada é normal. `BAD signature` é para apagar o arquivo.
+- Compare sempre a impressão digital inteira, com uma fonte fora da página do download.
+- Crie a chave com validade, faça backup dela e do certificado de revogação.
+- Em scripts, `gpg --verify` não basta: use o `gpgv` com um chaveiro só com a chave esperada.
+
+## Fontes
+
+- [Manual do GnuPG](https://www.gnupg.org/documentation/manuals/gnupg/)
+- [Downloads e fim de suporte das versões do GnuPG](https://gnupg.org/download/index.html)
+- [RFC 9580: OpenPGP](https://www.rfc-editor.org/rfc/rfc9580)
+- [Sequoia e a divisão do OpenPGP (Debian Wiki)](https://wiki.debian.org/OpenPGP/Sequoia)
+- [Perguntas frequentes do keys.openpgp.org](https://keys.openpgp.org/about/faq)
+- [GitHub: verificação de assinatura de commits](https://docs.github.com/pt/authentication/managing-commit-signature-verification/about-commit-signature-verification)
+- [Node.js: chaves de quem publica as versões](https://github.com/nodejs/node#release-keys)
+
+import { ArticleWrapper } from '../ArticleWrapper';
+
+export const metadata = {
+  // Unpublished: hidden from listings and the sitemap, 404 in production
+  draft: true,
+  title: 'Guia prático de GPG: assinar, conferir e criptografar',
+  date: '2026-12-23T12:00:00.000Z',
+  lang: 'pt-br',
+  tags: ['linux', 'security', 'gpg'],
+  description:
+    'O que é o GPG, para que serve e como usar: conferir a assinatura de um download, criar a sua chave, assinar arquivos e commits, criptografar e cuidar da chave, com outputs reais.',
+  keywords: [
+    'gpg',
+    'gnupg',
+    'pgp',
+    'openpgp',
+    'assinatura digital',
+    'verificar assinatura',
+    'criptografia',
+    'segurança',
+  ],
+  authors: {
+    name: 'David Costa',
+  },
+  alternates: {
+    canonical: '/pt-br/articles/practical-guide-to-gpg',
+  },
+};
+
+export default ({ children }) => (
+  <ArticleWrapper meta={metadata} toc={toc} readingTime={readingTime}>
+    {children}
+  </ArticleWrapper>
+);
